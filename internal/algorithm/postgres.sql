@@ -260,8 +260,9 @@ END $$;
 -- Judges all limits, and counts only if every one of them agrees. Arguments
 -- and reply are those of decide.lua. memo is the key of the record, or empty.
 -- test_now replaces the clock in a replay; servers pass null.
+DROP FUNCTION IF EXISTS seki.decide_1(text, bigint, text, text[], text[], bigint[], int[], boolean, bigint); -- before the first release
 CREATE OR REPLACE FUNCTION seki.decide_1(
-  asked text, cost bigint, memo text, keys text[], kinds text[], args bigint[], sizes int[], may boolean, test_now bigint) RETURNS bigint[]
+  asked text, cost bigint, memo text, keys text[], kinds text[], args bigint[], sizes int[], may boolean, keep bigint, test_now bigint) RETURNS bigint[]
 LANGUAGE plpgsql AS $$
 DECLARE
   now bigint; answer bigint[]; own bigint[]; skip int; held record; j record; old record;
@@ -322,7 +323,7 @@ BEGIN
   answer[2] := agreed::int;
   answer := answer || created;
   IF memo <> '' THEN
-    UPDATE seki.record r SET asks = asked, reply = ARRAY[1::bigint] || answer[2:], dies = now + 60000000 WHERE r.key = memo;
+    UPDATE seki.record r SET asks = asked, reply = ARRAY[1::bigint] || answer[2:], dies = now + keep WHERE r.key = memo;
   END IF;
   RETURN answer;
 END $$;

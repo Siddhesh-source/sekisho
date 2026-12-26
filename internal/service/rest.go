@@ -22,7 +22,7 @@ const (
 var statusOf = map[Code]int{
 	Invalid: http.StatusBadRequest, Unauthenticated: http.StatusUnauthorized, Forbidden: http.StatusForbidden,
 	Conflict: http.StatusConflict, Deadline: http.StatusGatewayTimeout, Overloaded: http.StatusServiceUnavailable,
-	Unavailable: http.StatusServiceUnavailable, Internal: http.StatusInternalServerError,
+	Unavailable: http.StatusServiceUnavailable, Internal: http.StatusInternalServerError, Over: http.StatusNotFound,
 }
 
 type restQuestion struct {
@@ -136,6 +136,7 @@ func (s *Service) REST() http.Handler {
 		answer(w, http.StatusOK, "application/json", map[string]any{"results": results})
 		return nil
 	}))
+	s.leases(mux)
 	return s.shed(mux)
 }
 

@@ -96,7 +96,7 @@ One interface, because there are two real backends. Each states what it can do, 
 | Problem | Answer | What it costs |
 |---|---|---|
 | Many keys | Redis Cluster | Atomic only within a partition |
-| A hot key that is **refused** | Each node remembers the refusal until it ends | May refuse a moment too long after a refund |
+| A hot key that is **refused** | Each node remembers the refusal until it ends, for at most a second | May refuse that second too long after a refund |
 | A hot key that is **allowed** | Quota leases: a node takes a budget and spends it alone | Wider bound, wasted quota after a crash |
 | Many checks at once | Batches, and pipelining between node and Redis | Items of a batch are separate decisions |
 

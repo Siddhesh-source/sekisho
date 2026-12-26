@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package seki.v1;
+
+option go_package = "github.com/Siddhesh-source/seki/sdk/go/sekiv1;sekiv1";
+option java_multiple_files = true;
+option java_package = "io.github.siddheshsource.seki.v1";
+
+// LeaseService limits work in progress: at most so many at once. A place ends
+// by itself if its holder does not renew it.
+service LeaseService {
+  // AcquireLease asks for a place. No free place is a successful answer.
+  rpc AcquireLease(AcquireLeaseRequest) returns (AcquireLeaseResponse);
+
+  // RenewLease moves the end of a place. If the place is over, it fails with
+  // NOT_FOUND and the code LEASE_OVER: stop the work.
+  rpc RenewLease(RenewLeaseRequest) returns (RenewLeaseResponse);
+
+  // ReleaseLease gives a place back. Repeating it is harmless.
+  rpc ReleaseLease(ReleaseLeaseRequest) returns (ReleaseLeaseResponse);
+}
+
+message AcquireLeaseRequest {
+  // Only needed if the credential is good for several namespaces.
+  string namespace = 1;
+  // The limit on places to use.
+  string policy_id = 2;
+  map<string, string> descriptors = 3;
+}
+
+message AcquireLeaseResponse {
+  bool acquired = 1;
+  // Whoever has it can renew and release the place.
+  string lease_id = 2;
+  // Larger than that of every earlier holder. Send it to the system that you
+  // work on, so that it can turn away an older holder.
+  int64 fencing_number = 3;
+  // Count this from before you asked.
+  int64 ends_after_ms = 4;
+  int64 limit = 5;
+  int64 remaining = 6;
+  // When none was free: until the first place ends, if it is not renewed.
+  int64 retry_after_ms = 7;
+}
+
+message RenewLeaseRequest {
+  string namespace = 1;
+  string lease_id = 2;
+}
+
+message RenewLeaseResponse {
+  int64 ends_after_ms = 1;
+}
+
+message ReleaseLeaseRequest {
+  string namespace = 1;
+  string lease_id = 2;
+}
+
+message ReleaseLeaseResponse {}

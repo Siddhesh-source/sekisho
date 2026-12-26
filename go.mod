@@ -3,7 +3,7 @@ module github.com/Siddhesh-source/seki
 go 1.27.5
 
 require (
-	github.com/Siddhesh-source/seki/sdk/go v0.0.0-20261226131418-f0e0675a7db8
+	github.com/Siddhesh-source/seki/sdk/go v0.0.0-20261226143628-8ee62ba1a8e2
 	github.com/containerd/errdefs v1.0.0
 	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261014170222-9c4befd3c419
 	github.com/getkin/kin-openapi v0.154.0

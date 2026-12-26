@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 
 	"github.com/Siddhesh-source/seki/internal/control"
 	"github.com/Siddhesh-source/seki/internal/decision"
+	"github.com/Siddhesh-source/seki/internal/lease"
 	"github.com/Siddhesh-source/seki/internal/policy"
 	"github.com/Siddhesh-source/seki/internal/resilience"
 	"github.com/Siddhesh-source/seki/internal/service"
@@ -49,8 +51,11 @@ type Node struct {
 	tel      *service.Telemetry
 	backends []storage.Backend
 	gates    []*resilience.Gate // one for each backend
-	key      []byte             // hashes what callers send
-	store    *control.Store     // of policies, or nil
+	budgets  *lease.Budgets
+	holders  *service.Holders
+	returned chan struct{}  // closed when they were given back
+	key      []byte         // hashes what callers send
+	store    *control.Store // of policies, or nil
 	failed   chan error
 	stop     context.CancelFunc // of the work in the background
 }
@@ -58,12 +63,17 @@ type Node struct {
 // Start opens everything and begins to answer. The exporter of traces is only
 // for tests; nil means the one in the configuration.
 func Start(ctx context.Context, c *Config, log *slog.Logger, traces sdk.SpanExporter) (_ *Node, err error) {
-	n := &Node{log: log, drain: time.Duration(c.Drain), failed: make(chan error, 4)}
+	n := &Node{log: log, drain: time.Duration(c.Drain), failed: make(chan error, 4), budgets: lease.NewBudgets(), returned: make(chan struct{})}
 	work, stop := context.WithCancel(context.WithoutCancel(ctx))
 	n.stop = stop
+	go func() {
+		defer close(n.returned)
+		n.budgets.Run(work)
+	}()
 	defer func() {
 		if err != nil {
 			stop()
+			<-n.returned
 			for _, b := range n.backends {
 				b.Close()
 			}
@@ -87,6 +97,7 @@ func Start(ctx context.Context, c *Config, log *slog.Logger, traces sdk.SpanExpo
 		}
 	}
 	n.tel = service.NewTelemetry(log, to)
+	n.tel.Budgets(n.budgets)
 
 	releases, err := n.open(ctx, work, c)
 	if err != nil {
@@ -101,6 +112,7 @@ func Start(ctx context.Context, c *Config, log *slog.Logger, traces sdk.SpanExpo
 		}
 		if svc == nil {
 			svc = service.New(releases, all, n.tel, time.Duration(c.Timeout), c.MaxInFlight, c.Share)
+			svc.SetHolders(n.holders)
 		} else {
 			svc.SetClients(all)
 		}
@@ -109,7 +121,7 @@ func Start(ctx context.Context, c *Config, log *slog.Logger, traces sdk.SpanExpo
 	groups := []*watched{clients}
 	if c.Control != nil && c.Control.Listen != "" {
 		n.api = &control.API{Log: log, Compile: func(s *policy.Set) (*policy.Compiled, []policy.Problem) {
-			return policy.Compile(s, decision.Offers(n.backends...), n.key)
+			return policy.Compile(s, n.offers(), n.key)
 		}}
 		groups = append(groups, &watched{what: "operators", paths: []string{c.Control.Operators}, use: func(b [][]byte) error {
 			all, err := control.ParseOperators(b[0])
@@ -171,6 +183,7 @@ func (n *Node) open(ctx, work context.Context, c *Config) (map[string]*decision.
 		if err := n.add(work, "redis", r, c.Redis.Pool, time.Duration(c.Redis.Timeout)); err != nil {
 			return nil, err
 		}
+		n.holders = &service.Holders{Places: lease.NewPlaces(r.Client()), Gate: n.gates[0]}
 	}
 	if c.Postgres != nil {
 		dsn, err := secret(c.Postgres.DSNFile)
@@ -192,6 +205,11 @@ func (n *Node) open(ctx, work context.Context, c *Config) (map[string]*decision.
 	}
 	n.key = []byte(key)
 	return n.files(c.Policies)
+}
+
+// offers is what policies may ask for. Budgets come from Redis if there is one.
+func (n *Node) offers() policy.Backend {
+	return decision.Offers(append(slices.Clone(n.backends), n.budgets.For(n.backends[0]))...)
 }
 
 // add puts a gate before a backend. It has as many places as the pool has
@@ -383,6 +401,7 @@ func (n *Node) Stop() error {
 		err = errors.Join(err, errors.New("grpc: requests were cut off"))
 	}
 	n.stop()
+	<-n.returned // each call has the timeout of its backend
 	err = errors.Join(err, n.tel.Close(ctx))
 	for _, b := range n.backends {
 		err = errors.Join(err, b.Close())

@@ -22,6 +22,7 @@ import (
 
 	"github.com/Siddhesh-source/seki/internal/algorithm"
 	"github.com/Siddhesh-source/seki/internal/decision"
+	"github.com/Siddhesh-source/seki/internal/lease"
 	"github.com/Siddhesh-source/seki/internal/resilience"
 	"github.com/Siddhesh-source/seki/internal/storage"
 )
@@ -46,6 +47,8 @@ type Telemetry struct {
 	failures  *prometheus.CounterVec
 	newKeys   *prometheus.CounterVec
 	shadows   *prometheus.CounterVec
+	hot       *prometheus.CounterVec
+	leases    *prometheus.CounterVec
 
 	log    *slog.Logger
 	lines  lines
@@ -74,10 +77,14 @@ func NewTelemetry(log *slog.Logger, traces TraceOptions) *Telemetry {
 			Help: "Limits that started. The budget new_keys bounds them for each node."}, []string{"namespace"}),
 		shadows: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "seki_shadow_decisions_total",
 			Help: "What a shadow would have decided, beside what was decided."}, []string{"namespace", "enforced", "shadow"}),
+		hot: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "seki_hot_requests_total",
+			Help: "Requests for a limit that one node is asked for at least 20 times in a second."}, []string{"namespace", "policy"}),
+		leases: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "seki_lease_requests_total",
+			Help: "What was done with places for work in progress. An outcome other than done is an error."}, []string{"namespace", "operation", "outcome"}),
 		log: log, traces: traces,
 	}
 	t.shed = t.decisions.WithLabelValues("", "", "error", string(Overloaded), "false")
-	t.registry.MustRegister(t.decisions, t.seconds, t.backend, t.failures, t.newKeys, t.shadows,
+	t.registry.MustRegister(t.decisions, t.seconds, t.backend, t.failures, t.newKeys, t.shadows, t.hot, t.leases,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if traces.Exporter != nil {
 		// Its queue has a fixed size. When it is full, traces are dropped, not
@@ -115,6 +122,16 @@ func (t *Telemetry) PolicyAge(now func() time.Duration) {
 func (t *Telemetry) running(now func() float64) {
 	t.registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "seki_running_decisions",
 		Help: "Decisions under way. At max_in_flight, more are refused as OVERLOADED."}, now))
+}
+
+// Budgets shows what this node holds of the limits of others.
+func (t *Telemetry) Budgets(b *lease.Budgets) {
+	kind := prometheus.Labels{"kind": "budget"}
+	t.registry.MustRegister(
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "seki_leases", Help: "Leases that this node holds.", ConstLabels: kind},
+			func() float64 { return float64(b.Held()) }),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "seki_lease_wasted_tokens_total",
+			Help: "Quota that was granted, and neither spent nor given back.", ConstLabels: kind}, func() float64 { return float64(b.Wasted()) }))
 }
 
 // Gate shows how a backend is kept from hurting callers.
@@ -184,6 +201,11 @@ func (t *Telemetry) record(in call, namespace string, seen *trail, out Outcome) 
 	t.decisions.WithLabelValues(namespace, policy, outcome, reason, strconv.FormatBool(out.Decision.Degraded)).Inc()
 	t.seconds.WithLabelValues(in.from, outcome).Observe(end.Sub(in.start).Seconds())
 
+	for _, l := range out.Decision.Limits {
+		if l.Hot {
+			t.hot.WithLabelValues(namespace, l.Policy).Inc()
+		}
+	}
 	if n := out.Decision.Created; n > 0 {
 		t.newKeys.WithLabelValues(namespace).Add(float64(n))
 	}

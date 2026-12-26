@@ -25,7 +25,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Documents, requirements, targets and results
-        run: go run ./cmd/repocheck
+        run: go run ./cmd/repocheck && go run ./cmd/guards -look
       - name: Commit messages and regressions
         env:
           BASE: ${{ github.event.pull_request.base.sha }}

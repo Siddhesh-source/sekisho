@@ -119,6 +119,9 @@ func connect(ctx context.Context, c *redis.Client) error {
 	return nil
 }
 
+// Client is the connection itself, for places.
+func (r *Redis) Client() redis.Scripter { return r.client }
+
 // Decide implements Backend.
 func (r *Redis) Decide(ctx context.Context, q algorithm.Request) (algorithm.Answer, error) {
 	return r.scripts.Decide(ctx, r.client, q)

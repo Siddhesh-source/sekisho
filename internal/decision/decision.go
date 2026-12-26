@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -64,6 +65,7 @@ type Limit struct {
 	At        time.Time // when the backend judged it, on its own clock
 	Degraded  bool      // the failure mode of the policy speaks, not its limit
 	New       bool      // it would have to start, and may not
+	Hot       bool      // this node is asked for it again and again
 }
 
 // Decision is the answer to a request.
@@ -71,11 +73,11 @@ type Decision struct {
 	Version  int64 // of the policies
 	Allowed  bool
 	Reason   Reason
-	Repeated bool  // this ID was decided before
-	Degraded bool  // at least one limit could not be asked
-	Cause    error // why, for the log
-	Created  int64 // limits that started with this request
-	Limits   []Limit
+	Repeated bool    // this ID was decided before
+	Degraded bool    // at least one limit could not be asked
+	Cause    error   // why, for the log
+	Created  int64   // limits that started with this request
+	Limits   []Limit // without those that nobody asked, after a refusal
 }
 
 // Engine decides with one set of policies.
@@ -84,7 +86,8 @@ type Engine struct {
 	backends map[policy.Profile]storage.Backend
 	local    *resilience.Local
 	fresh    *resilience.Budget // of new keys
-	shadows  chan struct{}      // places for shadow decisions
+	demand   *resilience.Demand
+	shadows  chan struct{} // places for shadow decisions
 }
 
 // maxLocal is how many keys one namespace can have in the memory of a node
@@ -97,7 +100,7 @@ func Offers(backends ...storage.Backend) policy.Backend {
 	for _, b := range backends {
 		o.Profiles = append(o.Profiles, b.Profile())
 		if b.Profile() == policy.Standard {
-			o.OnePartition = b.OnePartition()
+			o.OnePartition, o.Places = b.OnePartition(), true
 		}
 	}
 	return o
@@ -107,12 +110,20 @@ func Offers(backends ...storage.Backend) policy.Backend {
 // backends.
 func New(p *policy.Compiled, backends ...storage.Backend) *Engine {
 	e := &Engine{policies: p, backends: map[policy.Profile]storage.Backend{}, local: resilience.NewLocal(maxLocal),
-		fresh: resilience.NewBudget(p.NewKeys()), shadows: make(chan struct{}, maxShadows)}
+		fresh: resilience.NewBudget(p.NewKeys()), demand: resilience.NewDemand(), shadows: make(chan struct{}, maxShadows)}
 	for _, b := range backends {
 		e.backends[b.Profile()] = b
 	}
 	return e
 }
+
+// NewPlace names a place for work in progress that a caller asks for.
+func (e *Engine) NewPlace(id string, descriptors map[string]string) (policy.Place, error) {
+	return e.policies.NewPlace(id, descriptors)
+}
+
+// OldPlace reads the ID of a place.
+func (e *Engine) OldPlace(id string) (policy.Place, error) { return e.policies.OldPlace(id) }
 
 // part is what one backend can decide in one step.
 type part struct {
@@ -204,8 +215,13 @@ func (p *Plan) decide(ctx context.Context) (Decision, error) {
 	}
 	e, counted, parts := p.engine, p.counted, p.parts
 	wait := e.fresh.Wait()
+	demand := make([]int64, len(counted))
 	for _, p := range parts {
 		p.request.Known = wait > 0
+		for i, m := range p.members {
+			demand[m] = e.demand.Seen(p.request.Counts[i].Key)
+			p.request.Demand = demand[m] // matters only for a budget, which is a part of its own
+		}
 	}
 	ask := func(part *part) {
 		if part.err = errOld; !p.old {
@@ -270,10 +286,17 @@ func (p *Plan) decide(ctx context.Context) (Decision, error) {
 		}
 		for i, m := range p.members {
 			a, c := p.answer.Limits[i], counted[m]
+			if a.Unasked {
+				continue
+			}
 			d.Limits[m] = Limit{Policy: c.Policy.ID, Rule: c.Rule, Allowed: a.Allowed, Capacity: c.Limit.Capacity(),
 				Remaining: a.Remaining, Retry: time.Duration(a.Retry) * time.Microsecond, Reset: time.Duration(a.Reset) * time.Microsecond, At: time.UnixMicro(a.At)}
 		}
 	}
+	for i := range d.Limits {
+		d.Limits[i].Hot = demand[i] >= resilience.Hot
+	}
+	d.Limits = slices.DeleteFunc(d.Limits, func(l Limit) bool { return l.Policy == "" })
 	return d, nil
 }
 
@@ -339,6 +362,9 @@ func (e *Engine) split(counted []policy.Applied, r Request) ([]*part, error) {
 		if b.OnePartition() {
 			place += a.Key[:strings.Index(a.Key, "}")]
 		}
+		if b.Profile() == policy.Leased {
+			place += a.Key // each has its own budget
+		}
 		p := byPlace[place]
 		if p == nil {
 			p = &part{backend: b, request: algorithm.Request{Cost: r.Cost}}
@@ -361,6 +387,7 @@ func (e *Engine) split(counted []policy.Applied, r Request) ([]*part, error) {
 		if id != "" {
 			p.request.Record = e.policies.Record(p.request.Counts[0].Key, id)
 			p.request.Asks = e.policies.Asks(counted, r.Cost)
+			p.request.Own = r.ID == ""
 		}
 	}
 	return parts, nil

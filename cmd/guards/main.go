@@ -28,6 +28,7 @@ func main() {
 	only := flag.String("only", "", "check only rules that contain this text")
 	part := flag.Int("part", 0, "check only this part, from 0")
 	parts := flag.Int("of", 1, "number of parts")
+	look := flag.Bool("look", false, "only check that every rule is still where its guard expects it")
 	flag.Parse()
 	var chosen []guard
 	for i, g := range guards {
@@ -42,7 +43,11 @@ func main() {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			if err := check(g); err != nil {
+			do := check
+			if *look {
+				do = find
+			}
+			if err := do(g); err != nil {
 				problems[i] = err.Error()
 			}
 		})
@@ -50,6 +55,9 @@ func main() {
 	wg.Wait()
 	failed := len(chosen) == 0
 	for i, g := range chosen {
+		if problems[i] == "" && *look {
+			continue
+		}
 		if problems[i] == "" {
 			fmt.Println("noticed   ", g.rule)
 			continue
@@ -62,13 +70,25 @@ func main() {
 	}
 }
 
-func check(g guard) error {
+// find reports a guard whose rule was moved or written in another way.
+func find(g guard) error {
 	source, err := os.ReadFile(filepath.FromSlash(g.file))
 	if err != nil {
 		return err
 	}
 	if n := strings.Count(string(source), g.old); n != 1 {
 		return fmt.Errorf("the rule was found %d times in %s, not once", n, g.file)
+	}
+	return nil
+}
+
+func check(g guard) error {
+	if err := find(g); err != nil {
+		return err
+	}
+	source, err := os.ReadFile(filepath.FromSlash(g.file))
+	if err != nil {
+		return err
 	}
 	if err := intact(g); err != nil {
 		return err

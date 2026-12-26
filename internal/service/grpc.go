@@ -24,7 +24,7 @@ import (
 var codeOf = map[Code]codes.Code{
 	Invalid: codes.InvalidArgument, Unauthenticated: codes.Unauthenticated, Forbidden: codes.PermissionDenied,
 	Conflict: codes.AlreadyExists, Deadline: codes.DeadlineExceeded, Overloaded: codes.ResourceExhausted,
-	Unavailable: codes.Unavailable, Internal: codes.Internal,
+	Unavailable: codes.Unavailable, Internal: codes.Internal, Over: codes.NotFound,
 }
 
 var reasonOf = map[decision.Reason]pb.Reason{
@@ -43,6 +43,7 @@ type grpcServer struct {
 func (s *Service) RegisterGRPC(r grpc.ServiceRegistrar) {
 	g := grpcServer{s: s}
 	pb.RegisterDecisionServiceServer(r, g)
+	pb.RegisterLeaseServiceServer(r, leaseServer{g: g})
 	envoy.RegisterRateLimitServiceServer(r, envoyServer{g: g})
 }
 

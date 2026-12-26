@@ -62,7 +62,70 @@ paths:
                     type: array
                     items: {$ref: "#/components/schemas/Result"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/leases:
+    post:
+      operationId: acquireLease
+      summary: Asks for a place for work in progress
+      description: That none is free is a successful answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [policy_id]
+              properties:
+                namespace: {type: string, description: Only needed if the credential is good for several.}
+                policy_id: {type: string, description: The limit on places to use.}
+                descriptors:
+                  type: object
+                  maxProperties: 16
+                  additionalProperties: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        "200":
+          description: A place, or how long it may take until one is free.
+          headers: {X-Correlation-Id: {$ref: "#/components/headers/Correlation"}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Place"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/leases/{lease_id}:renew:
+    parameters:
+      - {$ref: "#/components/parameters/LeaseID"}
+      - {$ref: "#/components/parameters/Namespace"}
+    post:
+      operationId: renewLease
+      summary: Moves the end of a place
+      description: If the place is over, the answer is 404 with the code LEASE_OVER. Stop the work then.
+      responses:
+        "200":
+          description: The new end.
+          headers: {X-Correlation-Id: {$ref: "#/components/headers/Correlation"}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ends_after_ms]
+                properties:
+                  ends_after_ms: {type: integer, format: int64}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/leases/{lease_id}:
+    parameters:
+      - {$ref: "#/components/parameters/LeaseID"}
+      - {$ref: "#/components/parameters/Namespace"}
+    delete:
+      operationId: releaseLease
+      summary: Gives a place back. Repeating it is harmless
+      responses:
+        "204":
+          description: It is free.
+          headers: {X-Correlation-Id: {$ref: "#/components/headers/Correlation"}}
+        default: {$ref: "#/components/responses/Problem"}
 components:
+  parameters:
+    LeaseID: {name: lease_id, in: path, required: true, schema: {type: string}}
+    Namespace: {name: namespace, in: query, description: Only needed if the credential is good for several., schema: {type: string}}
   securitySchemes:
     token: {type: http, scheme: bearer}
     certificate:
@@ -98,6 +161,20 @@ components:
           description: Who asks, and for what. Names have at most 64 bytes.
           additionalProperties: {type: string, minLength: 1, maxLength: 256}
         cost: {type: integer, format: int64, minimum: 1, default: 1}
+    Place:
+      type: object
+      required: [acquired, lease_id, fencing_number, ends_after_ms, limit, remaining, retry_after_ms]
+      properties:
+        acquired: {type: boolean}
+        lease_id: {type: string, description: Whoever has it can renew and release the place.}
+        fencing_number:
+          type: integer
+          format: int64
+          description: Larger than that of every earlier holder. The system you work on can turn away an older one.
+        ends_after_ms: {type: integer, format: int64, description: Count this from before you asked.}
+        limit: {type: integer, format: int64}
+        remaining: {type: integer, format: int64}
+        retry_after_ms: {type: integer, format: int64, description: "Until the first place ends, if it is not renewed."}
     Decision:
       type: object
       required: [allowed, reason, limit, remaining, retry_after_ms, policy_id, policy_version, degraded, limits]
@@ -163,4 +240,4 @@ components:
         correlation_id: {type: string}
     Code:
       type: string
-      enum: [INVALID_REQUEST, UNAUTHENTICATED, FORBIDDEN, REQUEST_ID_CONFLICT, DEADLINE_EXCEEDED, OVERLOADED, UNAVAILABLE, INTERNAL]
+      enum: [INVALID_REQUEST, UNAUTHENTICATED, FORBIDDEN, REQUEST_ID_CONFLICT, DEADLINE_EXCEEDED, OVERLOADED, UNAVAILABLE, INTERNAL, LEASE_OVER]

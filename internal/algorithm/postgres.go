@@ -20,7 +20,7 @@ type Querier interface {
 }
 
 const (
-	sqlDecide = "SELECT seki.decide_1($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+	sqlDecide = "SELECT seki.decide_1($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
 	sqlReturn = "SELECT seki.return_1($1, $2, $3, $4, $5, $6, $7, $8, $9)"
 )
 
@@ -63,7 +63,7 @@ func (r Request) sqlArgs(around []int64, now *int64) []any {
 		keys[i], kinds[i], sizes[i] = c.Key+":"+c.Limit.Tag(), string(c.Limit.Kind), int32(len(own))
 		numbers = append(numbers, own...)
 	}
-	return []any{r.Asks, r.Cost, r.Record, keys, kinds, numbers, sizes, !r.Known, now}
+	return []any{r.Asks, r.Cost, r.Record, keys, kinds, numbers, sizes, !r.Known, r.keep().Microseconds(), now}
 }
 
 func (r Request) sqlReturnArgs(a Answer, now *int64) []any {

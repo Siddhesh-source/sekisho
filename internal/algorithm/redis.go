@@ -1,6 +1,7 @@
 package algorithm
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"errors"
@@ -95,6 +96,17 @@ type Request struct {
 	// for; it has no spaces. Both are empty for a request without an ID.
 	Record, Asks string
 
+	// Demand is how many such requests come in a second, if somebody counts.
+	Demand int64
+
+	// Keep is how long the record lives, a minute if not set. After that,
+	// nothing can be given back.
+	Keep time.Duration
+
+	// Own says that the record is only there to give the request back. No
+	// caller will repeat it.
+	Own bool
+
 	// Known says that nothing new may be stored: the request is refused with
 	// ErrNewKeys if a limit has no state yet. A repetition is still answered.
 	Known bool
@@ -107,6 +119,7 @@ type Decision struct {
 	Retry     int64 // after a refusal: microseconds until the same request fits, if nobody else asks
 	Reset     int64 // microseconds until nothing counts any more
 	At        int64 // when it was judged; never goes back for one key, except with GCRA
+	Unasked   bool  // another limit is known to refuse, so nobody asked this one
 }
 
 // Answer is the decision for a whole request.
@@ -115,7 +128,8 @@ type Answer struct {
 	Repeated bool // it was decided before, and nothing was counted now
 	Returned bool // it was counted before and given back
 	Limits   []Decision
-	Created  int64 // limits that had no state before
+	Created  int64  // limits that had no state before
+	Budget   uint64 // the budget of this node that has paid, or 0
 }
 
 // ErrConflict means that a request ID was used for a different request.
@@ -133,6 +147,9 @@ func (r Request) Validate() error {
 	if (r.Record == "") != (r.Asks == "") {
 		return invalid("a record needs to say what was asked for")
 	}
+	if r.keep() < time.Millisecond || r.keep() > time.Minute {
+		return invalid("a record lives from 1ms to a minute")
+	}
 	for _, c := range r.Counts {
 		if err := errors.Join(c.Limit.Validate(), c.Limit.validateCost(r.Cost)); err != nil {
 			return err
@@ -140,6 +157,8 @@ func (r Request) Validate() error {
 	}
 	return nil
 }
+
+func (r Request) keep() time.Duration { return cmp.Or(r.Keep, time.Minute) }
 
 func (r Request) keys() []string {
 	keys := make([]string, 0, len(r.Counts)+1)
@@ -243,7 +262,7 @@ func (r Request) decideArgs(around []int64) []any {
 	if r.Known {
 		may = 0
 	}
-	args := []any{r.Asks, r.Cost, may}
+	args := []any{r.Asks, r.Cost, may, r.keep().Milliseconds()}
 	for i, c := range r.Counts {
 		own := c.Limit.numbers(around[i])
 		args = append(args, string(c.Limit.Kind), len(own))

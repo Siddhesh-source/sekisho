@@ -60,6 +60,8 @@ The top level describes the limit that decides: when refused, the one with the l
 
 An error means that there is **no decision**. A backend that is away is no error: the failure mode of each policy decides, and the answer is `degraded`.
 
+**From memory:** a node remembers for up to a second who was refused. Such an answer lists only the limits that refuse.
+
 **Two things at once:** if one limit is used up and another cannot be asked, the reason is `QUOTA_EXCEEDED` and `degraded` is true. `remaining` of a degraded limit is 0 if nobody knows it. In mode `local`, the numbers are those of one node.
 
 REST errors are `application/problem+json` with `code` and `correlation_id`. gRPC errors carry a `google.rpc.ErrorInfo` with the code as `reason` and the domain `seki`. A gRPC message above 1 MiB is refused by gRPC itself, without that.
@@ -78,9 +80,21 @@ For several limits that must hold *together*, use one decision with several poli
 
 | Call | Does |
 |---|---|
-| `POST /v1/leases` | Asks for a place. Answers with an ID, a fencing number and an end |
-| `POST /v1/leases/{id}:renew` | Moves the end. Fails if it has passed |
+| `POST /v1/leases` | Asks for a place with a `policy_id` and descriptors. Answers with an ID, a fencing number and an end. None free is an answer too: `acquired` is false |
+| `POST /v1/leases/{id}:renew` | Moves the end. If it has passed: `404` with `LEASE_OVER` |
 | `DELETE /v1/leases/{id}` | Gives it back. Repeating is harmless |
+
+gRPC has the same in `LeaseService`. The limit is beside `policies`, and not a policy itself, because a rate cannot count work that goes on:
+
+```json
+"places": [{"id": "exports", "match": {"tenant": "*"}, "limit": 5, "time": "30s"}]
+```
+
+- **The time** is from 1 second to 24 hours. Renew after a third of it. Count it from before you asked, and stop the work when it is over.
+- **The fencing number** is larger than that of every earlier holder. A system that keeps the largest one it has seen can turn away a holder that woke up late.
+- **An answer was lost?** The place ends by itself.
+- **Without Redis** there are no places: the call fails with `UNAVAILABLE`. Redis can forget places in a failover, and then too many may work for a while.
+- The SDKs do not have these calls yet. Go programs can use the generated `LeaseService` client.
 
 ## 4. Policies
 

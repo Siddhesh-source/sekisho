@@ -266,7 +266,7 @@ Four languages and a gateway, one behaviour.
 
 ## T8: Hot keys, leases and work in progress
 
-Status: **Planned** · Needs: T7 · Issue: [#8](https://github.com/Siddhesh-source/seki/issues/8)
+Status: **Done** · Needs: T7 · Issue: [#8](https://github.com/Siddhesh-source/seki/issues/8)
 
 Less traffic to the backend, with a bound that is still known.
 
@@ -278,13 +278,13 @@ Less traffic to the backend, with a bound that is still known.
 
 **Acceptance criteria**
 
-- [ ] Nodes are killed, frozen and cut off while they hold budgets. The stated bound holds.
-- [ ] A node that wakes after its lease can neither spend, renew nor return it.
-- [ ] Budgets follow demand: a quiet node does not keep what a busy one needs.
-- [ ] Holders crash; their places return after the lease, and there are never too many.
-- [ ] The refusal cache never admits, and its longest needless refusal is measured.
-- [ ] Exact, cached and leased modes are compared in speed, backend load, accuracy and waste.
-- [ ] Scenarios A08 pass ([`PROOF.md`](docs/PROOF.md) §2).
+- [x] Nodes are killed, frozen and cut off while they hold budgets. The stated bound holds.
+- [x] A node that wakes after its lease can neither spend, renew nor return it.
+- [x] Budgets follow demand: a quiet node does not keep what a busy one needs.
+- [x] Holders crash; their places return after the lease, and there are never too many.
+- [x] The refusal cache never admits, and its longest needless refusal is measured.
+- [x] Exact, cached and leased modes are compared in speed, backend load, accuracy and waste.
+- [x] Scenarios A08 pass ([`PROOF.md`](docs/PROOF.md) §2).
 
 **Benchmarks**
 
@@ -293,6 +293,18 @@ Less traffic to the backend, with a bound that is still known.
 | B16 | `refused_hot_key_backend_savings` | ≥ 0.95 ratio | One refused key sends 90% of traffic; backend calls avoided for it |
 | B17 | `leased_backend_calls` | ≤ 0.05 calls/decision | One allowed hot key with leases |
 | B18 | `lease_bound_violations` | ≤ 0 count | Bound checker while nodes are killed and frozen |
+
+**Result:** a refused hot key reached Redis for [0.1% of its requests](bench/results/B16.json), and an allowed one took [0.0024 calls for each decision](bench/results/B17.json). In [three runs](bench/results/B18.json) nodes were killed, frozen or cut off 117 times, and no key got more than its bound. Up to a quarter of the requests in these runs got no answer, because they went to a broken node.
+
+A remembered refusal was needless for at most 1.00 s. The modes, on three nodes with one key that gets twice what its limit allows ([raw](bench/results/raw/B16.json)):
+
+| Mode | Calls for each decision | P50 | P99 | Given out of what the limit allows |
+|---|---|---|---|---|
+| Exact | 1.00 | 0.58 ms | 0.91 ms | 99.97% |
+| Cached | 1.00 | 0.55 ms | 1.12 ms | 99.99% |
+| Leased | 0.12 | 0.46 ms | 1.82 ms | 99.81% |
+
+No budget was wasted in this comparison. The memory of refusals does not help here, because a token comes back every millisecond; it helps when the wait is long, as in B16. With budgets the slowest requests take longer: they wait while their node gets the next budget.
 
 **Success:** One hot key no longer decides how much the whole service can handle.
 

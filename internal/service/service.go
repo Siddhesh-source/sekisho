@@ -76,6 +76,7 @@ type Service struct {
 	timeout time.Duration
 	most    int64
 	running atomic.Int64
+	holders *Holders // nil without Redis
 }
 
 // tenant is one namespace, with its own share of the places for decisions.
@@ -248,20 +249,29 @@ func (s *Service) batch(ctx context.Context, in call, c *Client, qs []Question) 
 }
 
 // plan checks what a client asks for, and says which namespace that is, if any.
-// One that does not exist and one that belongs to others look the same.
 func (s *Service) plan(c *Client, q Question) (*decision.Plan, *tenant, *Error) {
-	if q.Namespace == "" {
+	t, err := s.tenant(c, q.Namespace)
+	if err != nil {
+		return nil, t, err
+	}
+	p, bad := t.release.Load().Plan(decision.Request{ID: q.ID, Credential: c.Name, Descriptors: q.Descriptors, Cost: q.Cost})
+	return p, t, explain(context.Background(), bad)
+}
+
+// tenant finds the namespace that a client means. One that does not exist and
+// one that belongs to others look the same.
+func (s *Service) tenant(c *Client, namespace string) (*tenant, *Error) {
+	if namespace == "" {
 		if len(c.Namespaces) != 1 {
-			return nil, nil, &Error{Code: Invalid, Text: "this credential is good for several namespaces; name one"}
+			return nil, &Error{Code: Invalid, Text: "this credential is good for several namespaces; name one"}
 		}
-		q.Namespace = c.Namespaces[0]
+		namespace = c.Namespaces[0]
 	}
-	t := (*s.tenants.Load())[q.Namespace]
-	if t == nil || !slices.Contains(c.Namespaces, q.Namespace) { // a client can be there before the first policies
-		return nil, nil, &Error{Code: Forbidden, Text: "this credential is not good for that namespace"}
+	t := (*s.tenants.Load())[namespace]
+	if t == nil || !slices.Contains(c.Namespaces, namespace) { // a client can be there before the first policies
+		return nil, &Error{Code: Forbidden, Text: "this credential is not good for that namespace"}
 	}
-	p, err := t.release.Load().Plan(decision.Request{ID: q.ID, Credential: c.Name, Descriptors: q.Descriptors, Cost: q.Cost})
-	return p, t, explain(context.Background(), err)
+	return t, nil
 }
 
 // explain turns an error into what the caller of ctx is told.

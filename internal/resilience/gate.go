@@ -112,7 +112,7 @@ type guarded struct {
 }
 
 func (b guarded) Decide(ctx context.Context, r algorithm.Request) (a algorithm.Answer, err error) {
-	err = b.gate.call(ctx, b.namespace, func(ctx context.Context) error {
+	err = b.gate.Call(ctx, b.namespace, func(ctx context.Context) error {
 		a, err = b.Backend.Decide(ctx, r)
 		return err
 	})
@@ -120,7 +120,7 @@ func (b guarded) Decide(ctx context.Context, r algorithm.Request) (a algorithm.A
 }
 
 func (b guarded) GiveBack(ctx context.Context, r algorithm.Request, a algorithm.Answer) (done bool, err error) {
-	err = b.gate.call(ctx, b.namespace, func(ctx context.Context) error {
+	err = b.gate.Call(ctx, b.namespace, func(ctx context.Context) error {
 		done, err = b.Backend.GiveBack(ctx, r, a)
 		return err
 	})
@@ -136,7 +136,9 @@ const (
 	failed
 )
 
-func (g *Gate) call(ctx context.Context, namespace string, f func(context.Context) error) error {
+// Call makes one call for a namespace: when it is its turn, for a limited time,
+// and not at all while the backend is away.
+func (g *Gate) Call(ctx context.Context, namespace string, f func(context.Context) error) error {
 	test, err := g.enter(ctx, namespace)
 	if err != nil {
 		return err

@@ -12,7 +12,7 @@ import (
 
 var (
 	secret  = []byte("0123456789abcdef0123456789abcdef")
-	cluster = Backend{Profiles: []Profile{Standard, Strict}, OnePartition: true}
+	cluster = Backend{Profiles: []Profile{Standard, Strict, Leased}, OnePartition: true}
 	single  = Backend{Profiles: []Profile{Standard}}
 )
 
@@ -191,6 +191,9 @@ func TestImpossiblePolicies(t *testing.T) {
 		"strict and open":            {cluster, []string{p("a", user, gcra(1)+`,"profile":"strict","accounting":"atomic","on_failure":{"mode":"open"}`)}, "STRICT_NEEDS_CLOSED"},
 		"strict and local":           {cluster, []string{p("a", user, gcra(1)+`,"profile":"strict","accounting":"atomic","on_failure":{"mode":"local","share":0.5}`)}, "STRICT_NEEDS_CLOSED"},
 		"long strict log":            {cluster, []string{p("a", user, `"algorithm":{"type":"sliding_window_log","limit":1001,"window":"1m"},`+strict)}, "BAD_LIMIT"},
+		"leased":                     {cluster, []string{p("a", user, gcra(1)+`,"profile":"leased","accounting":"compensated","on_failure":{"mode":"open"}`)}, ""},
+		"leased and atomic":          {cluster, []string{p("a", user, gcra(1)+`,"profile":"leased","accounting":"atomic","on_failure":{"mode":"open"}`)}, "LEASED_NEEDS_COMPENSATED"},
+		"leased sliding window":      {cluster, []string{p("a", user, `"algorithm":{"type":"sliding_window_counter","limit":10,"window":"1m"},"profile":"leased","accounting":"compensated","on_failure":{"mode":"open"}`)}, "LEASED_NEEDS_ANOTHER_ALGORITHM"},
 		"atomic across slots":        {cluster, []string{p("a", `{}`, gcra(1)+","+common), p("b", user, `"partition":"user",`+gcra(1)+","+common)}, "ATOMIC_ACROSS_PARTITIONS"},
 		"one of two is atomic":       {cluster, []string{p("a", `{}`, gcra(1)+","+compensated), p("b", user, `"partition":"user",`+gcra(1)+","+common)}, "ATOMIC_ACROSS_PARTITIONS"},
 		"compensated across slots":   {cluster, []string{p("a", `{}`, gcra(1)+","+compensated), p("b", user, `"partition":"user",`+gcra(1)+","+compensated)}, ""},

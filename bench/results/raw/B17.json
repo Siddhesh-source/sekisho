@@ -1,0 +1,81 @@
+{
+  "refused_calls_avoided": [
+    0.9991111111111111,
+    0.9990555555555556,
+    0.9988333333333334
+  ],
+  "leased_calls_a_decision": [
+    0.00235,
+    0.00235,
+    0.00235
+  ],
+  "longest_needless_refusal_seconds": 1.002627006,
+  "modes": [
+    {
+      "name": "exact",
+      "backend_calls_a_decision": 1,
+      "admitted_of_what_the_limit_allows": 0.9996929006180946,
+      "wasted_tokens": 0,
+      "report": {
+        "offered": 2000,
+        "achieved": 1999.9796532069981,
+        "sent": 20000,
+        "failed": 0,
+        "failures": {},
+        "admitted": 10097,
+        "seconds": 10.000101735,
+        "p50_ns": 583000,
+        "p95_ns": 751000,
+        "p99_ns": 911000,
+        "p999_ns": 1631000,
+        "max_ns": 2798971,
+        "late_p99_ns": 233000,
+        "violations": []
+      }
+    },
+    {
+      "name": "cached",
+      "backend_calls_a_decision": 0.99855,
+      "admitted_of_what_the_limit_allows": 0.9998838420911179,
+      "wasted_tokens": 0,
+      "report": {
+        "offered": 2000,
+        "achieved": 1999.9653576000583,
+        "sent": 20000,
+        "failed": 0,
+        "failures": {},
+        "admitted": 10099,
+        "seconds": 10.000173215,
+        "p50_ns": 551000,
+        "p95_ns": 735000,
+        "p99_ns": 1119000,
+        "p999_ns": 1935000,
+        "max_ns": 4257775,
+        "late_p99_ns": 463000,
+        "violations": []
+      }
+    },
+    {
+      "name": "leased",
+      "backend_calls_a_decision": 0.1153,
+      "admitted_of_what_the_limit_allows": 0.9981182641300401,
+      "wasted_tokens": 0,
+      "report": {
+        "offered": 2000,
+        "achieved": 1999.7985346961789,
+        "sent": 20000,
+        "failed": 0,
+        "failures": {},
+        "admitted": 10082,
+        "seconds": 10.001007428,
+        "p50_ns": 455000,
+        "p95_ns": 1503000,
+        "p99_ns": 1823000,
+        "p999_ns": 2143000,
+        "max_ns": 2330458,
+        "late_p99_ns": 1183000,
+        "violations": []
+      }
+    }
+  ]
+}

@@ -17,6 +17,7 @@ test:
 ## check: documents, requirements, targets and results
 check:
 	go run ./cmd/repocheck
+	go run ./cmd/guards -look
 
 ## lint: format and static checks
 lint:

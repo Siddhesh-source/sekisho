@@ -11,6 +11,7 @@ import (
 	"github.com/Siddhesh-source/seki/internal/control"
 	"github.com/Siddhesh-source/seki/internal/decision"
 	"github.com/Siddhesh-source/seki/internal/policy"
+	"github.com/Siddhesh-source/seki/internal/resilience"
 	"github.com/Siddhesh-source/seki/internal/service"
 	"github.com/Siddhesh-source/seki/internal/storage"
 )
@@ -47,7 +48,7 @@ func (n *Node) compile(document string, shadow int64) (namespace string, _ *deci
 	if err != nil {
 		return "", nil, err
 	}
-	compiled, problems := policy.Compile(set, decision.Offers(n.backends...), n.key)
+	compiled, problems := policy.Compile(set, n.offers(), n.key)
 	if len(problems) > 0 {
 		return "", nil, fmt.Errorf("%v", problems)
 	}
@@ -56,8 +57,9 @@ func (n *Node) compile(document string, shadow int64) (namespace string, _ *deci
 	}
 	own := make([]storage.Backend, len(n.backends))
 	for i, b := range n.backends {
-		own[i] = n.gates[i].For(set.Namespace, b)
+		own[i] = resilience.Remember(n.gates[i].For(set.Namespace, b))
 	}
+	own = append(own, n.budgets.For(own[0]))
 	return set.Namespace, decision.New(compiled, own...), nil
 }
 

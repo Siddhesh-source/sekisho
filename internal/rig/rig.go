@@ -29,7 +29,8 @@ import (
 type Rig struct {
 	Redis   []string
 	Cluster bool
-	Control string // DSN of the store of policies, instead of files
+	Control string                // DSN of the store of policies, instead of files
+	Through func(node int) string // where a node finds Redis, if not at Redis
 
 	folder, token string
 	policies      []string
@@ -78,7 +79,25 @@ type Nodes struct {
 	Clients []pb.DecisionServiceClient
 	token   string
 	addr    string // of the first node
+	start   func(node int) error
+	running []*exec.Cmd
 }
+
+// Kill ends a node without a word.
+func (n *Nodes) Kill(node int) error {
+	err := n.running[node].Process.Kill()
+	_ = n.running[node].Wait() // says that it was killed
+	return err
+}
+
+// Start runs a node again that was killed.
+func (n *Nodes) Start(node int) error { return n.start(node) }
+
+// Freeze stops a node in the middle of whatever it does, until Thaw.
+func (n *Nodes) Freeze(node int) error { return n.running[node].Process.Signal(syscall.SIGSTOP) }
+
+// Thaw lets it go on. It does not know that time has passed.
+func (n *Nodes) Thaw(node int) error { return n.running[node].Process.Signal(syscall.SIGCONT) }
 
 // connections to each node.
 const connections = 4
@@ -103,12 +122,34 @@ func (n *Nodes) Sign(ctx context.Context) context.Context {
 func (r *Rig) With(ctx context.Context, n, cores int, f func(*Nodes) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	all := &Nodes{token: r.token}
+	all := &Nodes{token: r.token, running: make([]*exec.Cmd, n)}
+	defer func() {
+		for _, c := range all.running {
+			if c != nil {
+				_ = c.Process.Signal(syscall.SIGTERM) // it may be gone already
+				_ = c.Wait()
+			}
+		}
+	}()
+	all.start = func(i int) error {
+		c := exec.CommandContext(ctx, filepath.Join(r.folder, "seki"), "-config", filepath.Join(r.folder, fmt.Sprintf("node%d.json", i)))
+		c.Stderr = os.Stderr
+		c.Env = append(os.Environ(), fmt.Sprintf("GOMAXPROCS=%d", cores))
+		if err := c.Start(); err != nil {
+			return err
+		}
+		all.running[i] = c
+		return listening(ctx, fmt.Sprintf("127.0.0.1:%d", 18081+i))
+	}
 	for i := range n {
+		redis := r.Redis
+		if r.Through != nil {
+			redis = []string{r.Through(i)}
+		}
 		addr, admin := fmt.Sprintf("127.0.0.1:%d", 18081+i), fmt.Sprintf("127.0.0.1:%d", 18091+i)
 		settings := map[string]any{
 			"listen":    map[string]string{"rest": "127.0.0.1:0", "grpc": addr, "admin": admin},
-			"plaintext": true, "redis": map[string]any{"addresses": r.Redis, "cluster": r.Cluster, "pool": 64},
+			"plaintext": true, "redis": map[string]any{"addresses": redis, "cluster": r.Cluster, "pool": 64},
 			"key_secret_file": "key", "clients": "clients.json", "drain": "0s"}
 		if r.Control == "" {
 			settings["policies"] = r.policies
@@ -127,17 +168,7 @@ func (r *Rig) With(ctx context.Context, n, cores int, f func(*Nodes) error) erro
 		if err := os.WriteFile(path, config, 0o600); err != nil {
 			return err
 		}
-		c := exec.CommandContext(ctx, filepath.Join(r.folder, "seki"), "-config", path)
-		c.Stderr = os.Stderr
-		c.Env = append(os.Environ(), fmt.Sprintf("GOMAXPROCS=%d", cores))
-		if err := c.Start(); err != nil {
-			return err
-		}
-		defer func() {
-			_ = c.Process.Signal(syscall.SIGTERM) // it may be gone already
-			_ = c.Wait()
-		}()
-		if err := listening(ctx, addr); err != nil {
+		if err := all.start(i); err != nil {
 			return err
 		}
 		if i == 0 {
